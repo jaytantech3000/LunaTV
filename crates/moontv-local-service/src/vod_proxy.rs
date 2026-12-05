@@ -159,6 +159,70 @@ pub(crate) fn parse_vod_proxy_url(request_url: &str) -> Option<(String, VodProxy
     Some((path, params))
 }
 
+fn vod_flight_key(path_kind: &str, source: &str, upstream_url: &str) -> String {
+    format!("{path_kind}|{source}|{upstream_url}")
+}
+
+async fn coalesced_fetch_vod_asset(
+    state: &AppState,
+    path_kind: &str,
+    resolved: &crate::ResolvedVodProxyRequest,
+    request_headers: &HeaderMap,
+    timeout_ms: u64,
+) -> AppResult<VodProxyFetchedAsset> {
+    let flight_key = vod_flight_key(path_kind, &resolved.source, &resolved.upstream_url);
+    let (flight, completion_rx, is_leader) = state.acquire_vod_flight(&flight_key).await;
+    let mut rx = if is_leader {
+        let rx = flight.completion_tx.subscribe();
+        let spawn_state = state.clone();
+        let spawn_flight = Arc::clone(&flight);
+        let spawn_key = flight_key.clone();
+        let spawn_api_site = resolved.api_site.clone();
+        let spawn_upstream_url = resolved.upstream_url.clone();
+        let spawn_headers = request_headers.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let upstream_response = crate::fetch_vod_proxy_upstream_with_timeout(
+                    &spawn_state.client,
+                    &spawn_api_site,
+                    &spawn_upstream_url,
+                    &spawn_headers,
+                    false,
+                    timeout_ms,
+                )
+                .await?;
+                let meta = crate::upstream_response_meta(&upstream_response);
+                let body = read_vod_proxy_asset_body(upstream_response, false).await?;
+                Ok(VodProxyFetchedAsset {
+                    status: meta.status,
+                    content_type: meta.content_type,
+                    body,
+                })
+            }
+            .await;
+            spawn_state
+                .complete_vod_flight(&spawn_key, &spawn_flight, result)
+                .await;
+        });
+        rx
+    } else {
+        completion_rx.expect("vod fetch follower has a completion receiver")
+    };
+
+    tokio::time::timeout_at(flight.deadline, async move {
+        loop {
+            if let Some(result) = rx.borrow().clone() {
+                return result;
+            }
+            rx.changed().await.map_err(|_| {
+                AppError::new(StatusCode::BAD_GATEWAY, "VOD fetch flight was cancelled")
+            })?;
+        }
+    })
+    .await
+    .map_err(|_| AppError::new(StatusCode::GATEWAY_TIMEOUT, "VOD fetch timed out"))?
+}
+
 pub(crate) async fn fetch_vod_proxy_asset_bytes(
     state: &AppState,
     path: &str,
@@ -166,36 +230,93 @@ pub(crate) async fn fetch_vod_proxy_asset_bytes(
     request_headers: &HeaderMap,
     prefer_identity_encoding: bool,
 ) -> AppResult<VodProxyFetchedAsset> {
+    let timeout_ms = if prefer_identity_encoding {
+        45_000
+    } else {
+        crate::DEFAULT_VOD_SEGMENT_TIMEOUT_MS
+    };
+    fetch_vod_proxy_asset_bytes_with_timeout(
+        state,
+        path,
+        params,
+        request_headers,
+        prefer_identity_encoding,
+        timeout_ms,
+    )
+    .await
+}
+
+pub(crate) async fn fetch_vod_proxy_asset_bytes_with_timeout(
+    state: &AppState,
+    path: &str,
+    params: VodProxyQueryParams,
+    request_headers: &HeaderMap,
+    prefer_identity_encoding: bool,
+    timeout_ms: u64,
+) -> AppResult<VodProxyFetchedAsset> {
     let config = state
         .load_config()
         .map_err(|error| AppError::internal(error.to_string()))?;
     let ad_filter_query_mode = crate::parse_bool_flag(params.adfilter.as_deref());
     let resolved = crate::resolve_vod_proxy_request(&config, params)?;
+
+    if !prefer_identity_encoding && !request_headers.contains_key(RANGE) {
+        match path {
+            "/api/proxy/vod/segment" | "/media/vod/segment" => {
+                return coalesced_fetch_vod_asset(
+                    state,
+                    "segment",
+                    &resolved,
+                    request_headers,
+                    timeout_ms,
+                )
+                .await;
+            }
+            "/api/proxy/vod/key" | "/media/vod/key" => {
+                return coalesced_fetch_vod_asset(
+                    state,
+                    "key",
+                    &resolved,
+                    request_headers,
+                    timeout_ms,
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+
     let upstream_response = if prefer_identity_encoding {
-        let response = crate::fetch_vod_proxy_upstream_with_identity_encoding(
+        let response = crate::fetch_vod_proxy_upstream_with_timeout(
             &state.download_client,
             &resolved.api_site,
             &resolved.upstream_url,
             request_headers,
+            true,
+            timeout_ms,
         )
         .await?;
         if crate::upstream_response_uses_non_identity_encoding(&response) {
-            crate::fetch_vod_proxy_upstream(
+            crate::fetch_vod_proxy_upstream_with_timeout(
                 &state.client,
                 &resolved.api_site,
                 &resolved.upstream_url,
                 request_headers,
+                false,
+                timeout_ms,
             )
             .await?
         } else {
             response
         }
     } else {
-        crate::fetch_vod_proxy_upstream(
+        crate::fetch_vod_proxy_upstream_with_timeout(
             &state.client,
             &resolved.api_site,
             &resolved.upstream_url,
             request_headers,
+            false,
+            timeout_ms,
         )
         .await?
     };
@@ -420,11 +541,66 @@ pub(crate) async fn get_vod_segment(
         .load_config()
         .map_err(|error| AppError::internal(error.to_string()))?;
     let resolved = crate::resolve_vod_proxy_request(&config, params)?;
-    let upstream_response = crate::fetch_vod_proxy_upstream(
+
+    if method == Method::GET && !request_headers.contains_key(RANGE) {
+        let asset = coalesced_fetch_vod_asset(
+            &state,
+            "segment",
+            &resolved,
+            &request_headers,
+            crate::DEFAULT_VOD_SEGMENT_TIMEOUT_MS,
+        )
+        .await?;
+        if !asset.status.is_success() {
+            return Err(AppError::internal(format!(
+                "Failed to fetch segment: {}",
+                asset.status
+            )));
+        }
+        if asset.status == StatusCode::OK {
+            let cache_state = state.clone();
+            let cache_request_url =
+                crate::build_local_request_url(&state.public_base_url, &original_uri);
+            let cache_content_type = asset.content_type.clone();
+            let cache_body = asset.body.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                cache_state.cache_online_vod_asset(
+                    &cache_request_url,
+                    asset.status,
+                    cache_content_type.as_deref(),
+                    &cache_body,
+                    crate::OnlineVodCachePolicy::Segment,
+                );
+            });
+        }
+        let meta = crate::UpstreamResponseMeta {
+            status: asset.status,
+            final_url: resolved.upstream_url,
+            content_type: asset.content_type.clone(),
+            content_length: Some(asset.body.len().to_string()),
+            accept_ranges: Some("bytes".to_string()),
+            content_range: None,
+        };
+        let mut response = Response::new(Body::from(asset.body));
+        *response.status_mut() = meta.status;
+        *response.headers_mut() = crate::create_vod_proxy_headers(
+            &meta,
+            meta.content_type
+                .as_deref()
+                .unwrap_or("application/octet-stream"),
+            meta.content_length.clone(),
+            true,
+        );
+        return Ok(response);
+    }
+
+    let upstream_response = crate::fetch_vod_proxy_upstream_with_timeout(
         &state.client,
         &resolved.api_site,
         &resolved.upstream_url,
         &request_headers,
+        false,
+        crate::DEFAULT_VOD_SEGMENT_TIMEOUT_MS,
     )
     .await?;
 
@@ -506,11 +682,64 @@ pub(crate) async fn get_vod_key(
         .load_config()
         .map_err(|error| AppError::internal(error.to_string()))?;
     let resolved = crate::resolve_vod_proxy_request(&config, params)?;
-    let upstream_response = crate::fetch_vod_proxy_upstream(
+
+    if method == Method::GET && !request_headers.contains_key(RANGE) {
+        let asset = coalesced_fetch_vod_asset(
+            &state,
+            "key",
+            &resolved,
+            &request_headers,
+            crate::DEFAULT_VOD_SEGMENT_TIMEOUT_MS,
+        )
+        .await?;
+        if !asset.status.is_success() {
+            return Err(AppError::internal(format!(
+                "Failed to fetch key: {}",
+                asset.status
+            )));
+        }
+        let cache_state = state.clone();
+        let cache_request_url =
+            crate::build_local_request_url(&state.public_base_url, &original_uri);
+        let cache_content_type = asset.content_type.clone();
+        let cache_body = asset.body.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            cache_state.cache_online_vod_asset(
+                &cache_request_url,
+                asset.status,
+                cache_content_type.as_deref(),
+                &cache_body,
+                crate::OnlineVodCachePolicy::Key,
+            );
+        });
+        let meta = crate::UpstreamResponseMeta {
+            status: asset.status,
+            final_url: resolved.upstream_url,
+            content_type: asset.content_type.clone(),
+            content_length: Some(asset.body.len().to_string()),
+            accept_ranges: None,
+            content_range: None,
+        };
+        let mut response = Response::new(Body::from(asset.body));
+        *response.status_mut() = meta.status;
+        *response.headers_mut() = crate::create_vod_proxy_headers(
+            &meta,
+            meta.content_type
+                .as_deref()
+                .unwrap_or("application/octet-stream"),
+            meta.content_length.clone(),
+            true,
+        );
+        return Ok(response);
+    }
+
+    let upstream_response = crate::fetch_vod_proxy_upstream_with_timeout(
         &state.client,
         &resolved.api_site,
         &resolved.upstream_url,
         &request_headers,
+        false,
+        crate::DEFAULT_VOD_SEGMENT_TIMEOUT_MS,
     )
     .await?;
 
@@ -526,22 +755,6 @@ pub(crate) async fn get_vod_key(
         .bytes()
         .await
         .map_err(|error| AppError::internal(error.to_string()))?;
-    if method == Method::GET {
-        let cache_state = state.clone();
-        let cache_request_url =
-            crate::build_local_request_url(&state.public_base_url, &original_uri);
-        let cache_content_type = meta.content_type.clone();
-        let cache_body = key_bytes.to_vec();
-        let _ = tokio::task::spawn_blocking(move || {
-            cache_state.cache_online_vod_asset(
-                &cache_request_url,
-                meta.status,
-                cache_content_type.as_deref(),
-                &cache_body,
-                crate::OnlineVodCachePolicy::Key,
-            );
-        });
-    }
     let mut response = if method == Method::HEAD {
         Response::new(Body::empty())
     } else {

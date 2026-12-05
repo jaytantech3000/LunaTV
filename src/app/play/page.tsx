@@ -48,6 +48,7 @@ import {
   mergeLatestEpisodeCountWithoutRegression,
 } from '@/lib/follow-updates';
 import { HlsFatalErrorRecovery, HlsFatalErrorType } from '@/lib/hls-recovery';
+import { attachPlaybackRebufferGuard } from '@/lib/playback-rebuffer-guard';
 import {
   advanceOnlineVodPrefetch,
   getOnlineVodPrefetchStatus,
@@ -2959,6 +2960,7 @@ function PlayPageClient() {
   useEffect(() => {
     let loadingWatchdogTimer: number | null = null;
     let removeVideoEventListeners: (() => void) | null = null;
+    let detachRebufferGuard: (() => void) | null = null;
 
     const markVideoReady = () => {
       if (loadingWatchdogTimer) {
@@ -3194,23 +3196,23 @@ function PlayPageClient() {
             const hlsConfig: Record<string, any> = {
               debug: false, // 关闭日志
               enableWorker: !isOfflineMode, // 离线场景优先稳定性，减少 Worker 变量
-              lowLatencyMode: !isOfflineMode, // 离线场景不需要 LL-HLS，避免请求 part/preload 资源
+              lowLatencyMode: false, // 点播不需要 LL-HLS，关闭以保持稳定缓冲策略
 
-              /* 缓冲/内存相关 */
-              maxBufferLength: isDesktop ? 180 : 60, // 桌面端 180s 前向缓冲，平滑突发网络抖动
-              maxMaxBufferLength: isDesktop ? 600 : 120, // 桌面端最大允许缓冲 600s
-              backBufferLength: isDesktop ? 60 : 30, // 桌面端保留 60s 已播放内容
-              maxBufferSize: (isDesktop ? 256 : 100) * 1000 * 1000, // 桌面端 256MB 缓冲区
+              /* 缓冲/内存相关（桌面端控制在 WebView2 MSE 安全阈值内，大缓冲交给本地预取磁盘缓存） */
+              maxBufferLength: isDesktop ? 45 : 60,
+              maxMaxBufferLength: isDesktop ? 90 : 120,
+              backBufferLength: 30,
+              maxBufferSize: (isDesktop ? 90 : 100) * 1000 * 1000,
               maxBufferHole: 0.5, // 容忍 0.5 秒时间戳缝隙，避免因切片时间戳微小不连续卡死
               highBufferWatchdogPeriod: 2, // 看门狗周期
               nudgeOffset: 0.2, // 遇到停滞时微调跳转 offset
               nudgeMaxRetry: 5,
 
-              /* 分片加载超时与重试优化 */
-              fragLoadingTimeOut: 15000, // 15s 超时（避免默认 20s 导致过长时间卡顿）
-              fragLoadingMaxRetry: 3,
+              /* 分片加载超时与重试优化（放宽晚高峰容忍度） */
+              fragLoadingTimeOut: isDesktop ? 30000 : 15000,
+              fragLoadingMaxRetry: isDesktop ? 5 : 3,
               fragLoadingRetryDelay: 1000,
-              fragLoadingMaxRetryTimeout: 30000,
+              fragLoadingMaxRetryTimeout: isDesktop ? 60000 : 30000,
 
               loader: CustomHlsJsLoader,
             };
@@ -3562,9 +3564,20 @@ function PlayPageClient() {
       syncPlayerEnhancements();
       bindDesktopFullscreenState();
 
-      removeVideoEventListeners = attachNativeVideoListeners(
-        artPlayerRef.current?.video as HTMLVideoElement | null
-      );
+      const playerVideo = artPlayerRef.current?.video as
+        | HTMLVideoElement
+        | null;
+      removeVideoEventListeners = attachNativeVideoListeners(playerVideo);
+      if (isDesktopPlayer && !isOfflineMode && playerVideo) {
+        detachRebufferGuard = attachPlaybackRebufferGuard(playerVideo, {
+          targetBufferSeconds: 12,
+          onNotice: (message) => {
+            if (artPlayerRef.current?.notice) {
+              artPlayerRef.current.notice.show = message || '';
+            }
+          },
+        });
+      }
 
       // 监听播放器事件
       artPlayerRef.current.on('ready', () => {
@@ -3785,6 +3798,7 @@ function PlayPageClient() {
       }
 
       removeVideoEventListeners?.();
+      detachRebufferGuard?.();
     };
   }, [Artplayer, Hls, videoUrl, loading, blockAdEnabled, isOfflineMode]);
 

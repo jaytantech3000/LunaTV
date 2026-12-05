@@ -353,7 +353,7 @@ impl OnlineVodCache {
         }
 
         self.remove_entry(&writer.body_path, &writer.meta_path);
-        fs::rename(&writer.temp_body_path, &writer.body_path)?;
+        crate::rename_with_windows_retry(&writer.temp_body_path, &writer.body_path)?;
 
         if let Err(error) = self.write_meta(&writer.meta_path, &meta) {
             self.remove_entry_by_key(&key);
@@ -567,7 +567,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let id = NEXT_TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
     let temp_path = path.with_extension(format!("json.tmp-{}-{id}", std::process::id()));
     fs::write(&temp_path, bytes)?;
-    if let Err(error) = fs::rename(&temp_path, path) {
+    if let Err(error) = crate::rename_with_windows_retry(&temp_path, path) {
         let _ = fs::remove_file(&temp_path);
         return Err(error);
     }

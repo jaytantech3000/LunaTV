@@ -2,9 +2,12 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
     env, fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex as StdMutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -51,7 +54,7 @@ use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use md5::Md5;
 use moontv_download::{DesktopDownloadEngine, DesktopDownloadEngineSnapshot};
 use moontv_profile::{LocalDesktopProfileStore, ProfileDomain};
-use moontv_storage::sqlite::{DesktopSqlite, SqliteDatabaseInfo};
+use moontv_storage::sqlite::{DesktopSqlite, DownloadPackEntry, SqliteDatabaseInfo};
 use moontv_sync::{
     PROFILE_SYNC_ADMIN_SETTINGS_DOMAIN, PROFILE_SYNC_USER_DATA_DOMAINS, ProfileSyncClient,
     ProfileSyncSession, ProfileSyncStatusResponse, default_profile_sync_selected_domains,
@@ -138,6 +141,7 @@ const DEFAULT_DESKTOP_OWNER_USERNAME: &str = "admin";
 const DOWNLOAD_RUNTIME_DIR_NAME: &str = "download-runtime";
 const DOWNLOAD_RUNTIME_CACHE_BODY_DIR_NAME: &str = "cache-body";
 const DOWNLOAD_RUNTIME_CACHE_META_DIR_NAME: &str = "cache-meta";
+const DOWNLOAD_RUNTIME_PACKS_DIR_NAME: &str = "packs";
 const DOWNLOAD_RUNTIME_RESOURCE_INDEX_DIR_NAME: &str = "resource-index";
 const DOWNLOAD_RUNTIME_STORE_FILE_NAME: &str = "download-store.json";
 const DOWNLOAD_ENGINE_SNAPSHOT_METADATA_KEY: &str = "desktop:download-engine-snapshot";
@@ -146,6 +150,8 @@ const DEFAULT_SEARCH_MAX_PAGES: usize = 5;
 const DEFAULT_SEARCH_TIMEOUT_MS: u64 = 8_000;
 const DEFAULT_DETAIL_TIMEOUT_MS: u64 = 10_000;
 const DEFAULT_PROXY_TIMEOUT_MS: u64 = 15_000;
+pub(crate) const DEFAULT_VOD_SEGMENT_TIMEOUT_MS: u64 = 30_000;
+const VOD_FLIGHT_TIMEOUT: Duration = Duration::from_secs(45);
 const DEFAULT_WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 pub(crate) const DOWNLOAD_RUNTIME_ERROR_RESOURCE_RESPONSE_READ_FAILED: &str =
     "download_runtime_resource_response_read_failed";
@@ -359,10 +365,13 @@ pub struct AppState {
     online_vod_cache: OnlineVodCache,
     vod_prefetch: VodPrefetchManager,
     image_flights: Arc<Mutex<HashMap<String, Arc<ImageFlight>>>>,
+    vod_flights: Arc<Mutex<HashMap<String, Arc<VodFlight>>>>,
     download_engine: Arc<RwLock<DesktopDownloadEngine>>,
     download_engine_snapshot_tx: watch::Sender<DesktopDownloadEngineSnapshot>,
     download_runtime_active_tasks: Arc<Mutex<BTreeSet<String>>>,
     download_runtime_schedule_lock: Arc<Mutex<()>>,
+    download_cache_bytes: Arc<AtomicU64>,
+    download_pack_write_lock: Arc<StdMutex<()>>,
     profile_sync: ProfileSyncClient,
     profile_sync_session: Arc<RwLock<ProfileSyncSessionState>>,
     profile_sync_last_username: Arc<RwLock<Option<String>>>,
@@ -389,6 +398,12 @@ pub(crate) struct ProfileSyncSessionState {
 struct ImageFlight {
     completion_tx: watch::Sender<Option<AppResult<CachedImage>>>,
     deadline: tokio::time::Instant,
+}
+
+#[derive(Debug)]
+pub(crate) struct VodFlight {
+    pub(crate) completion_tx: watch::Sender<Option<AppResult<vod_proxy::VodProxyFetchedAsset>>>,
+    pub(crate) deadline: tokio::time::Instant,
 }
 
 struct ProfileMutationLock {
@@ -524,6 +539,14 @@ impl AppState {
             .build()
             .context("failed to build download http client")?;
 
+        let download_runtime_root = data_dir.join(DOWNLOAD_RUNTIME_DIR_NAME);
+        let initial_download_cache_bytes = dir_files_size_bytes(
+            &download_runtime_root.join(DOWNLOAD_RUNTIME_CACHE_BODY_DIR_NAME),
+        )
+        .saturating_add(dir_files_size_bytes(
+            &download_runtime_root.join(DOWNLOAD_RUNTIME_PACKS_DIR_NAME),
+        ));
+
         let state = Self {
             host,
             port,
@@ -545,10 +568,13 @@ impl AppState {
             online_vod_cache,
             vod_prefetch,
             image_flights: Arc::new(Mutex::new(HashMap::new())),
+            vod_flights: Arc::new(Mutex::new(HashMap::new())),
             download_engine: Arc::new(RwLock::new(download_engine)),
             download_engine_snapshot_tx,
             download_runtime_active_tasks: Arc::new(Mutex::new(BTreeSet::new())),
             download_runtime_schedule_lock: Arc::new(Mutex::new(())),
+            download_cache_bytes: Arc::new(AtomicU64::new(initial_download_cache_bytes)),
+            download_pack_write_lock: Arc::new(StdMutex::new(())),
             profile_sync: ProfileSyncClient::new(reqwest::Client::new()),
             profile_sync_session: Arc::new(RwLock::new(ProfileSyncSessionState::default())),
             profile_sync_last_username: Arc::new(RwLock::new(None)),
@@ -723,6 +749,47 @@ impl AppState {
         }
     }
 
+    pub(crate) async fn acquire_vod_flight(
+        &self,
+        key: &str,
+    ) -> (
+        Arc<VodFlight>,
+        Option<watch::Receiver<Option<AppResult<vod_proxy::VodProxyFetchedAsset>>>>,
+        bool,
+    ) {
+        let mut flights = self.vod_flights.lock().await;
+        if let Some(flight) = flights.get(key) {
+            return (
+                flight.clone(),
+                Some(flight.completion_tx.subscribe()),
+                false,
+            );
+        }
+        let (completion_tx, _) = watch::channel(None);
+        let flight = Arc::new(VodFlight {
+            completion_tx,
+            deadline: tokio::time::Instant::now() + VOD_FLIGHT_TIMEOUT,
+        });
+        flights.insert(key.to_string(), flight.clone());
+        (flight, None, true)
+    }
+
+    pub(crate) async fn complete_vod_flight(
+        &self,
+        key: &str,
+        flight: &Arc<VodFlight>,
+        result: AppResult<vod_proxy::VodProxyFetchedAsset>,
+    ) {
+        let mut flights = self.vod_flights.lock().await;
+        if flights
+            .get(key)
+            .is_some_and(|active_flight| Arc::ptr_eq(active_flight, flight))
+        {
+            flight.completion_tx.send_replace(Some(result));
+            flights.remove(key);
+        }
+    }
+
     pub fn with_access_token(mut self, access_token: String) -> Self {
         self.access_token = normalize_optional_string(Some(access_token));
         self
@@ -812,6 +879,16 @@ impl AppState {
             .join(DOWNLOAD_RUNTIME_CACHE_META_DIR_NAME)
     }
 
+    fn download_runtime_packs_dir(&self) -> PathBuf {
+        self.download_runtime_dir()
+            .join(DOWNLOAD_RUNTIME_PACKS_DIR_NAME)
+    }
+
+    fn download_pack_path(&self, pack_id: &str) -> PathBuf {
+        self.download_runtime_packs_dir()
+            .join(format!("{}.pack", stable_hash_key(pack_id)))
+    }
+
     fn download_runtime_resource_index_dir(&self) -> PathBuf {
         self.download_runtime_dir()
             .join(DOWNLOAD_RUNTIME_RESOURCE_INDEX_DIR_NAME)
@@ -833,6 +910,12 @@ impl AppState {
             format!(
                 "failed to create {}",
                 self.download_runtime_cache_meta_dir().display()
+            )
+        })?;
+        fs::create_dir_all(self.download_runtime_packs_dir()).with_context(|| {
+            format!(
+                "failed to create {}",
+                self.download_runtime_packs_dir().display()
             )
         })?;
         fs::create_dir_all(self.download_runtime_resource_index_dir()).with_context(|| {
@@ -859,6 +942,14 @@ impl AppState {
             .join(format!("{}.json", stable_hash_key(id)))
     }
 
+    fn adjust_download_cache_bytes(&self, added: u64, removed: u64) {
+        let _ = self
+            .download_cache_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                Some(current.saturating_sub(removed).saturating_add(added))
+            });
+    }
+
     fn write_cached_download(
         &self,
         url: &str,
@@ -874,7 +965,12 @@ impl AppState {
         }
 
         self.ensure_download_runtime_dirs()?;
-        let current_size = dir_files_size_bytes(&self.download_runtime_cache_body_dir());
+        let body_path = self.cached_download_body_path(url);
+        let old_size = fs::metadata(&body_path).map(|m| m.len()).unwrap_or(0);
+        let current_size = self
+            .download_cache_bytes
+            .load(Ordering::Relaxed)
+            .saturating_sub(old_size);
         if current_size.saturating_add(body.len() as u64) > DOWNLOAD_RUNTIME_CACHE_MAX_BYTES {
             anyhow::bail!(
                 "download cache quota exceeded ({} + {} > {})",
@@ -884,7 +980,6 @@ impl AppState {
             );
         }
 
-        let body_path = self.cached_download_body_path(url);
         let meta_path = self.cached_download_meta_path(url);
         let timestamp = current_timestamp_ms();
         let entry = DesktopDownloadCacheEntry {
@@ -902,10 +997,104 @@ impl AppState {
         let meta_contents =
             serde_json::to_vec(&entry).context("failed to encode download cache meta")?;
         write_file_atomic(&meta_path, &meta_contents)?;
+        self.adjust_download_cache_bytes(body.len() as u64, old_size);
         Ok(entry)
     }
 
+    fn write_cached_download_to_pack(
+        &self,
+        pack_id: &str,
+        url: &str,
+        status: StatusCode,
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> Result<DesktopDownloadCacheEntry> {
+        if body.len() > MAX_DOWNLOAD_CACHE_ENTRY_BYTES {
+            anyhow::bail!(
+                "download cache entry exceeds {} bytes",
+                MAX_DOWNLOAD_CACHE_ENTRY_BYTES
+            );
+        }
+
+        self.ensure_download_runtime_dirs()?;
+        let _pack_guard = self
+            .download_pack_write_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("download pack write lock poisoned"))?;
+
+        let current_size = self.download_cache_bytes.load(Ordering::Relaxed);
+        if current_size.saturating_add(body.len() as u64) > DOWNLOAD_RUNTIME_CACHE_MAX_BYTES {
+            anyhow::bail!(
+                "download cache quota exceeded ({} + {} > {})",
+                current_size,
+                body.len(),
+                DOWNLOAD_RUNTIME_CACHE_MAX_BYTES
+            );
+        }
+
+        let pack_path = self.download_pack_path(pack_id);
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&pack_path)
+            .with_context(|| format!("failed to open pack file {}", pack_path.display()))?;
+        let offset_bytes = file
+            .seek(SeekFrom::End(0))
+            .with_context(|| format!("failed to seek pack file {}", pack_path.display()))?;
+        file.write_all(body)
+            .with_context(|| format!("failed to append to pack file {}", pack_path.display()))?;
+        drop(file);
+
+        let timestamp = current_timestamp_ms();
+        let normalized_content_type = normalize_optional_text(content_type);
+        let pack_entry = DownloadPackEntry {
+            url_hash: stable_hash_key(url),
+            url: url.to_string(),
+            pack_id: pack_id.to_string(),
+            offset_bytes,
+            length_bytes: body.len() as u64,
+            status: status.as_u16(),
+            content_type: normalized_content_type.clone(),
+            created_at_ms: timestamp,
+            updated_at_ms: timestamp,
+        };
+        self.sqlite.upsert_download_pack_entry(&pack_entry)?;
+        self.adjust_download_cache_bytes(body.len() as u64, 0);
+
+        Ok(DesktopDownloadCacheEntry {
+            url: url.to_string(),
+            status: status.as_u16(),
+            content_type: normalized_content_type,
+            size_bytes: body.len() as u64,
+            created_at: timestamp,
+            updated_at: timestamp,
+        })
+    }
+
     fn read_cached_download_entry(&self, url: &str) -> Result<Option<DesktopDownloadCacheEntry>> {
+        let url_hash = stable_hash_key(url);
+        if let Some(pack_entry) = self.sqlite.read_download_pack_entry(&url_hash)? {
+            if pack_entry.url == url {
+                let pack_path = self.download_pack_path(&pack_entry.pack_id);
+                if let Ok(metadata) = fs::metadata(&pack_path) {
+                    if metadata.len()
+                        >= pack_entry
+                            .offset_bytes
+                            .saturating_add(pack_entry.length_bytes)
+                    {
+                        return Ok(Some(DesktopDownloadCacheEntry {
+                            url: pack_entry.url,
+                            status: pack_entry.status,
+                            content_type: pack_entry.content_type,
+                            size_bytes: pack_entry.length_bytes,
+                            created_at: pack_entry.created_at_ms,
+                            updated_at: pack_entry.updated_at_ms,
+                        }));
+                    }
+                }
+            }
+        }
+
         let meta_path = self.cached_download_meta_path(url);
         if !meta_path.exists() {
             return Ok(None);
@@ -927,6 +1116,30 @@ impl AppState {
     }
 
     fn read_cached_download_body(&self, url: &str) -> Result<Option<Vec<u8>>> {
+        let url_hash = stable_hash_key(url);
+        if let Some(pack_entry) = self.sqlite.read_download_pack_entry(&url_hash)? {
+            if pack_entry.url == url {
+                let pack_path = self.download_pack_path(&pack_entry.pack_id);
+                if let Ok(mut file) = fs::File::open(&pack_path) {
+                    let end_offset = pack_entry
+                        .offset_bytes
+                        .saturating_add(pack_entry.length_bytes);
+                    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                    if file_len >= end_offset {
+                        file.seek(SeekFrom::Start(pack_entry.offset_bytes))
+                            .with_context(|| {
+                                format!("failed to seek pack file {}", pack_path.display())
+                            })?;
+                        let mut bytes = vec![0_u8; pack_entry.length_bytes as usize];
+                        file.read_exact(&mut bytes).with_context(|| {
+                            format!("failed to read pack file {}", pack_path.display())
+                        })?;
+                        return Ok(Some(bytes));
+                    }
+                }
+            }
+        }
+
         let body_path = self.cached_download_body_path(url);
         if !body_path.exists() {
             return Ok(None);
@@ -938,16 +1151,53 @@ impl AppState {
     }
 
     fn delete_cached_download(&self, url: &str) -> Result<bool> {
+        let pack_deleted = if let Some((pack_id, remaining)) = self
+            .sqlite
+            .delete_download_pack_entry(&stable_hash_key(url))?
+        {
+            if remaining == 0 {
+                let _ = self.delete_download_pack(&pack_id);
+            }
+            true
+        } else {
+            false
+        };
         let body_path = self.cached_download_body_path(url);
         let meta_path = self.cached_download_meta_path(url);
+        let old_size = fs::metadata(&body_path).map(|m| m.len()).unwrap_or(0);
         let body_deleted = delete_if_exists(&body_path)?;
+        if body_deleted {
+            self.adjust_download_cache_bytes(0, old_size);
+        }
         let meta_deleted = delete_if_exists(&meta_path)?;
-        Ok(body_deleted || meta_deleted)
+        Ok(pack_deleted || body_deleted || meta_deleted)
+    }
+
+    fn delete_download_pack(&self, pack_id: &str) -> Result<bool> {
+        let _pack_guard = self
+            .download_pack_write_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("download pack write lock poisoned"))?;
+        let entries_deleted = self.sqlite.delete_download_pack(pack_id)?;
+        let pack_path = self.download_pack_path(pack_id);
+        let old_size = fs::metadata(&pack_path).map(|m| m.len()).unwrap_or(0);
+        let file_deleted = delete_if_exists(&pack_path)?;
+        if file_deleted {
+            self.adjust_download_cache_bytes(0, old_size);
+        }
+        Ok(entries_deleted > 0 || file_deleted)
     }
 
     fn clear_cached_downloads(&self) -> Result<()> {
+        let _pack_guard = self
+            .download_pack_write_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("download pack write lock poisoned"))?;
+        self.sqlite.clear_download_pack_entries()?;
+        remove_dir_contents_if_exists(&self.download_runtime_packs_dir())?;
         remove_dir_contents_if_exists(&self.download_runtime_cache_body_dir())?;
         remove_dir_contents_if_exists(&self.download_runtime_cache_meta_dir())?;
+        self.download_cache_bytes.store(0, Ordering::Relaxed);
         Ok(())
     }
 
@@ -5585,6 +5835,32 @@ static ATOMIC_WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::
 pub(crate) const DOWNLOAD_RUNTIME_CACHE_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub(crate) const MAX_DOWNLOAD_CACHE_ENTRY_BYTES: usize = 256 * 1024 * 1024;
 
+// Windows 上 Defender 等实时扫描软件可能会短暂占用新建的临时文件，
+// 导致 fs::rename 返回 PermissionDenied / os error 5 / 32；做短退避重试可避免误报失败。
+pub(crate) fn rename_with_windows_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    const RETRY_DELAYS_MS: [u64; 4] = [20, 50, 100, 200];
+    let mut last_err = None;
+    for (attempt, delay_ms) in std::iter::once(0).chain(RETRY_DELAYS_MS).enumerate() {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let is_retryable = matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+                ) || matches!(error.raw_os_error(), Some(5) | Some(32));
+                if !is_retryable {
+                    return Err(error);
+                }
+                last_err = Some(error);
+            }
+        }
+    }
+    Err(last_err.expect("rename retry loop should execute at least once"))
+}
+
 // 原子写：先写同目录临时文件再 rename。rename 在同一文件系统上是原子的，
 // 读侧永远只会看到完整的旧文件或完整的新文件，也不会顺着预置符号链接去覆盖目标。
 fn write_file_atomic(path: &Path, contents: &[u8]) -> Result<()> {
@@ -5605,7 +5881,7 @@ fn write_file_atomic(path: &Path, contents: &[u8]) -> Result<()> {
 
     let write_result = fs::write(&temp_path, contents);
     if write_result.is_ok() {
-        if let Err(error) = fs::rename(&temp_path, path) {
+        if let Err(error) = rename_with_windows_retry(&temp_path, path) {
             let _ = fs::remove_file(&temp_path);
             return Err(error).with_context(|| format!("failed to rename {}", temp_path.display()));
         }
@@ -7041,26 +7317,24 @@ async fn fetch_vod_proxy_upstream(
     upstream_url: &str,
     request_headers: &HeaderMap,
 ) -> AppResult<reqwest::Response> {
-    fetch_vod_proxy_upstream_with_encoding(client, api_site, upstream_url, request_headers, false)
-        .await
+    fetch_vod_proxy_upstream_with_timeout(
+        client,
+        api_site,
+        upstream_url,
+        request_headers,
+        false,
+        DEFAULT_PROXY_TIMEOUT_MS,
+    )
+    .await
 }
 
-async fn fetch_vod_proxy_upstream_with_identity_encoding(
-    client: &reqwest::Client,
-    api_site: &ApiSite,
-    upstream_url: &str,
-    request_headers: &HeaderMap,
-) -> AppResult<reqwest::Response> {
-    fetch_vod_proxy_upstream_with_encoding(client, api_site, upstream_url, request_headers, true)
-        .await
-}
-
-async fn fetch_vod_proxy_upstream_with_encoding(
+pub(crate) async fn fetch_vod_proxy_upstream_with_timeout(
     client: &reqwest::Client,
     api_site: &ApiSite,
     upstream_url: &str,
     request_headers: &HeaderMap,
     request_identity_encoding: bool,
+    timeout_ms: u64,
 ) -> AppResult<reqwest::Response> {
     let mut headers = build_downstream_headers(api_site, DEFAULT_WEB_UA, Some(request_headers));
     if request_identity_encoding {
@@ -7070,7 +7344,7 @@ async fn fetch_vod_proxy_upstream_with_encoding(
     client
         .get(upstream_url)
         .headers(headers)
-        .timeout(Duration::from_millis(DEFAULT_PROXY_TIMEOUT_MS))
+        .timeout(Duration::from_millis(timeout_ms))
         .send()
         .await
         .map_err(|error| AppError::internal(error.to_string()))

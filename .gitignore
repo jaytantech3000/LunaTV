@@ -36,6 +36,7 @@
 /tmp/
 .codegraph/
 /.hermes/
+/.runtime/
 
 # debug
 npm-debug.log*

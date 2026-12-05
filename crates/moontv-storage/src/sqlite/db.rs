@@ -20,6 +20,19 @@ pub struct SqliteDatabaseInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadPackEntry {
+    pub url_hash: String,
+    pub url: String,
+    pub pack_id: String,
+    pub offset_bytes: u64,
+    pub length_bytes: u64,
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileOutboxRecord {
     pub op_id: String,
     pub username: String,
@@ -707,6 +720,113 @@ impl DesktopSqlite {
             .context("failed to inspect profile tombstone")?
             .is_some())
     }
+
+    pub fn upsert_download_pack_entry(&self, entry: &DownloadPackEntry) -> Result<()> {
+        let connection = self.connection()?;
+        connection
+            .execute(
+                "INSERT INTO download_pack_entries (
+                    url_hash, url, pack_id, offset_bytes, length_bytes,
+                    status, content_type, created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(url_hash) DO UPDATE SET
+                    url = excluded.url,
+                    pack_id = excluded.pack_id,
+                    offset_bytes = excluded.offset_bytes,
+                    length_bytes = excluded.length_bytes,
+                    status = excluded.status,
+                    content_type = excluded.content_type,
+                    updated_at_ms = excluded.updated_at_ms",
+                params![
+                    entry.url_hash,
+                    entry.url,
+                    entry.pack_id,
+                    entry.offset_bytes as i64,
+                    entry.length_bytes as i64,
+                    i64::from(entry.status),
+                    entry.content_type,
+                    entry.created_at_ms as i64,
+                    entry.updated_at_ms as i64,
+                ],
+            )
+            .context("failed to upsert download pack entry")?;
+        Ok(())
+    }
+
+    pub fn read_download_pack_entry(&self, url_hash: &str) -> Result<Option<DownloadPackEntry>> {
+        let connection = self.connection()?;
+        connection
+            .query_row(
+                "SELECT url_hash, url, pack_id, offset_bytes, length_bytes,
+                        status, content_type, created_at_ms, updated_at_ms
+                 FROM download_pack_entries
+                 WHERE url_hash = ?1",
+                [url_hash],
+                |row| {
+                    Ok(DownloadPackEntry {
+                        url_hash: row.get(0)?,
+                        url: row.get(1)?,
+                        pack_id: row.get(2)?,
+                        offset_bytes: row.get::<_, i64>(3)?.max(0) as u64,
+                        length_bytes: row.get::<_, i64>(4)?.max(0) as u64,
+                        status: row.get::<_, i64>(5)?.clamp(100, 599) as u16,
+                        content_type: row.get(6)?,
+                        created_at_ms: row.get::<_, i64>(7)?.max(0) as u64,
+                        updated_at_ms: row.get::<_, i64>(8)?.max(0) as u64,
+                    })
+                },
+            )
+            .optional()
+            .context("failed to read download pack entry")
+    }
+
+    pub fn delete_download_pack_entry(&self, url_hash: &str) -> Result<Option<(String, usize)>> {
+        let connection = self.connection()?;
+        let pack_id: Option<String> = connection
+            .query_row(
+                "SELECT pack_id FROM download_pack_entries WHERE url_hash = ?1",
+                [url_hash],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("failed to inspect download pack entry before delete")?;
+        let Some(pack_id) = pack_id else {
+            return Ok(None);
+        };
+        connection
+            .execute(
+                "DELETE FROM download_pack_entries WHERE url_hash = ?1",
+                [url_hash],
+            )
+            .context("failed to delete download pack entry")?;
+        let remaining: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM download_pack_entries WHERE pack_id = ?1",
+                [&pack_id],
+                |row| row.get(0),
+            )
+            .context("failed to count remaining download pack entries")?;
+        Ok(Some((pack_id, remaining.max(0) as usize)))
+    }
+
+    pub fn delete_download_pack(&self, pack_id: &str) -> Result<usize> {
+        let connection = self.connection()?;
+        let deleted = connection
+            .execute(
+                "DELETE FROM download_pack_entries WHERE pack_id = ?1",
+                [pack_id],
+            )
+            .context("failed to delete download pack entries")?;
+        Ok(deleted)
+    }
+
+    pub fn clear_download_pack_entries(&self) -> Result<()> {
+        let connection = self.connection()?;
+        connection
+            .execute("DELETE FROM download_pack_entries", [])
+            .context("failed to clear download pack entries")?;
+        Ok(())
+    }
 }
 
 fn open_connection(path: &Path) -> Result<Connection> {
@@ -865,8 +985,11 @@ mod tests {
 
         let database = DesktopSqlite::initialize(&database_path).expect("migrate database");
 
-        assert_eq!(database.info().schema_version, 3);
-        assert_eq!(database.info().applied_migration_count, 3);
+        assert_eq!(database.info().schema_version, migrations::latest_version());
+        assert_eq!(
+            database.info().applied_migration_count,
+            migrations::all().len()
+        );
         assert_eq!(
             database
                 .profile_sync_worker_state("alice")

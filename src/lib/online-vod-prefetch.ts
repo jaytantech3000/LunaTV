@@ -1,3 +1,4 @@
+import { getRuntimeConfig } from '@/lib/runtime-config';
 import { apiFetch } from '@/lib/transport/api-client';
 
 export type OnlineVodPrefetchWindowMode = '30s' | '60s' | 'episode';
@@ -34,29 +35,45 @@ const WINDOW_MODE_STORAGE_KEY = 'onlineVodPrefetchWindowMode';
 // 预取控制接口只与本机本地服务交互，超时取宽裕值以防服务异常时请求永久挂起。
 const ONLINE_VOD_PREFETCH_TIMEOUT_MS = 10_000;
 
+function isDesktopTarget(): boolean {
+  return getRuntimeConfig().APP_TARGET === 'desktop';
+}
+
 function normalizeWindowMode(
-  value: string | null
+  value: string | null,
+  fallback: OnlineVodPrefetchWindowMode = '30s'
 ): OnlineVodPrefetchWindowMode {
-  if (value === '60s' || value === 'episode') {
+  if (value === '30s' || value === '60s' || value === 'episode') {
     return value;
   }
-  return '30s';
+  return fallback;
 }
 
-function parseStoredBoolean(value: string | null): boolean {
-  return value === 'true';
+function parseStoredBoolean(value: string | null, fallback: boolean): boolean {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return fallback;
 }
 
-export function readOnlineVodPrefetchPreferences(): OnlineVodPrefetchPreferences {
+export function readOnlineVodPrefetchPreferences(
+  options: { isDesktop?: boolean } = {}
+): OnlineVodPrefetchPreferences {
+  const desktop = options.isDesktop ?? isDesktopTarget();
+  const defaultEnabled = desktop;
+  const defaultWindowMode: OnlineVodPrefetchWindowMode = desktop
+    ? '60s'
+    : '30s';
   if (typeof window === 'undefined') {
-    return { enabled: false, windowMode: '30s' };
+    return { enabled: defaultEnabled, windowMode: defaultWindowMode };
   }
   return {
     enabled: parseStoredBoolean(
-      window.localStorage.getItem(ENABLED_STORAGE_KEY)
+      window.localStorage.getItem(ENABLED_STORAGE_KEY),
+      defaultEnabled
     ),
     windowMode: normalizeWindowMode(
-      window.localStorage.getItem(WINDOW_MODE_STORAGE_KEY)
+      window.localStorage.getItem(WINDOW_MODE_STORAGE_KEY),
+      defaultWindowMode
     ),
   };
 }

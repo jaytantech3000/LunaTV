@@ -21,6 +21,11 @@ const MIGRATIONS: &[SqliteMigration] = &[
         name: "profile_sync_worker_state",
         sql: include_str!("migrations/0003_profile_sync_worker_state.sql"),
     },
+    SqliteMigration {
+        version: 4,
+        name: "download_pack_entries",
+        sql: include_str!("migrations/0004_download_pack_entries.sql"),
+    },
 ];
 
 pub fn all() -> &'static [SqliteMigration] {

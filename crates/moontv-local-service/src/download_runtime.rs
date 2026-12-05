@@ -127,11 +127,13 @@ pub(crate) struct DesktopDownloadResourceIndexRecord {
     pub(crate) updated_at: u64,
 }
 
-const DOWNLOAD_MANIFEST_FETCH_TIMEOUT_MS: u64 = 20_000;
-const DOWNLOAD_RESOURCE_FETCH_TIMEOUT_MS: u64 = 30_000;
+const DOWNLOAD_MANIFEST_FETCH_TIMEOUT_MS: u64 = 30_000;
+const DOWNLOAD_RESOURCE_FETCH_TIMEOUT_MS: u64 = 45_000;
 const MAX_DOWNLOAD_MANIFEST_FETCH_RETRIES: usize = 2;
-const MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES: usize = 3;
-const CONCURRENT_RESOURCE_DOWNLOAD_WORKERS: usize = 6;
+const MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES: usize = 4;
+const DOWNLOAD_RESOURCE_RETRY_DELAYS_MS: [u64; 4] = [1_000, 3_000, 8_000, 15_000];
+const CONCURRENT_RESOURCE_DOWNLOAD_WORKERS: usize = 3;
+const DOWNLOAD_PROGRESS_PERSIST_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_DOWNLOAD_MANIFEST_CANDIDATE_URLS: usize = 8;
 const MAX_DOWNLOAD_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DOWNLOAD_CONTENT_TYPE_LENGTH: usize = 128;
@@ -487,12 +489,13 @@ async fn fetch_runtime_download_response(
     request_headers: &HeaderMap,
 ) -> AppResult<RuntimeFetchedDownloadResponse> {
     if let Some((path, proxy_params)) = crate::vod_proxy::parse_vod_proxy_url(url) {
-        let fetched_asset = crate::vod_proxy::fetch_vod_proxy_asset_bytes(
+        let fetched_asset = crate::vod_proxy::fetch_vod_proxy_asset_bytes_with_timeout(
             state,
             &path,
             proxy_params,
             request_headers,
             true,
+            DOWNLOAD_RESOURCE_FETCH_TIMEOUT_MS,
         )
         .await?;
 
@@ -969,21 +972,25 @@ async fn fetch_download_manifest_text_via_proxy(
         },
     )
     .map_err(|error| DownloadManifestError::invalid(request_url, error.message))?;
-    let upstream_response = crate::fetch_vod_proxy_upstream_with_identity_encoding(
+    let upstream_response = crate::fetch_vod_proxy_upstream_with_timeout(
         &state.download_client,
         &resolved.api_site,
         &resolved.upstream_url,
         &HeaderMap::new(),
+        true,
+        DOWNLOAD_MANIFEST_FETCH_TIMEOUT_MS,
     )
     .await
     .map_err(|error| DownloadManifestError::network(request_url, error.message))?;
     let upstream_response =
         if crate::upstream_response_uses_non_identity_encoding(&upstream_response) {
-            crate::fetch_vod_proxy_upstream(
+            crate::fetch_vod_proxy_upstream_with_timeout(
                 &state.client,
                 &resolved.api_site,
                 &resolved.upstream_url,
                 &HeaderMap::new(),
+                false,
+                DOWNLOAD_MANIFEST_FETCH_TIMEOUT_MS,
             )
             .await
             .map_err(|error| DownloadManifestError::network(request_url, error.message))?
@@ -1576,6 +1583,18 @@ async fn update_download_runtime_task<F>(
 where
     F: FnOnce(DesktopDownloadTask) -> DesktopDownloadTask,
 {
+    update_download_runtime_task_with_persistence(state, task_id, true, updater).await
+}
+
+async fn update_download_runtime_task_with_persistence<F>(
+    state: &AppState,
+    task_id: &str,
+    persist_to_sqlite: bool,
+    updater: F,
+) -> AppResult<Option<DesktopDownloadTask>>
+where
+    F: FnOnce(DesktopDownloadTask) -> DesktopDownloadTask,
+{
     let (snapshot, next_task) = {
         let mut engine = state.download_engine.write().await;
         let Some(current_task) = engine.snapshot().tasks.get(task_id).cloned() else {
@@ -1589,7 +1608,11 @@ where
         (snapshot, next_task)
     };
 
-    persist_download_engine_snapshot(state, snapshot).await?;
+    if persist_to_sqlite {
+        persist_download_engine_snapshot(state, snapshot).await?;
+    } else {
+        state.publish_download_engine_snapshot(&snapshot);
+    }
     Ok(Some(next_task))
 }
 
@@ -1778,8 +1801,18 @@ fn is_retryable_download_resource_error(error: &AppError) -> bool {
         || msg.contains("error sending request")
 }
 
+async fn wait_for_download_resource_retry(attempt: usize) {
+    let index = attempt.saturating_sub(1);
+    let delay_ms = DOWNLOAD_RESOURCE_RETRY_DELAYS_MS
+        .get(index)
+        .copied()
+        .unwrap_or(15_000);
+    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+}
+
 async fn fetch_and_cache_download_runtime_resource(
     state: &AppState,
+    pack_id: Option<&str>,
     url: &str,
 ) -> Result<DesktopDownloadCacheEntry, String> {
     if let Some(entry) = state
@@ -1798,7 +1831,7 @@ async fn fetch_and_cache_download_runtime_resource(
                     last_error = error.message.clone();
                     let retryable = is_retryable_download_resource_error(&error);
                     if attempt <= MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES && retryable {
-                        wait_for_download_manifest_retry(attempt).await;
+                        wait_for_download_resource_retry(attempt).await;
                         continue;
                     }
                     return Err(last_error);
@@ -1822,20 +1855,41 @@ async fn fetch_and_cache_download_runtime_resource(
                 || status == StatusCode::TOO_MANY_REQUESTS
                 || status == StatusCode::REQUEST_TIMEOUT;
             if attempt <= MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES && retryable {
-                wait_for_download_manifest_retry(attempt).await;
+                wait_for_download_resource_retry(attempt).await;
                 continue;
             }
             return Err(last_error);
         }
 
-        return state
-            .write_cached_download(
+        let write_result = if let Some(pack_id) = pack_id {
+            state.write_cached_download_to_pack(
+                pack_id,
                 url,
                 fetched_response.status,
                 fetched_response.content_type.as_deref(),
                 fetched_response.body.as_ref(),
             )
-            .map_err(|error| error.to_string());
+        } else {
+            state.write_cached_download(
+                url,
+                fetched_response.status,
+                fetched_response.content_type.as_deref(),
+                fetched_response.body.as_ref(),
+            )
+        };
+        match write_result {
+            Ok(entry) => return Ok(entry),
+            Err(error) => {
+                last_error = error.to_string();
+                let is_quota_error = last_error.contains("quota exceeded")
+                    || last_error.contains("exceeds");
+                if attempt <= MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES && !is_quota_error {
+                    wait_for_download_resource_retry(attempt).await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+        }
     }
 
     Err(last_error)
@@ -1845,6 +1899,10 @@ fn cleanup_download_runtime_cache_index(
     state: &AppState,
     cache_index_id: &str,
 ) -> Result<(), String> {
+    state
+        .delete_download_pack(cache_index_id)
+        .map_err(|error| error.to_string())?;
+
     let Some(resource_index) = state
         .read_resource_index(cache_index_id)
         .map_err(|error| error.to_string())?
@@ -2134,11 +2192,13 @@ async fn execute_download_runtime_task(state: &AppState, task_id: &str) -> Resul
 
     let aborted = Arc::new(AtomicBool::new(false));
     let resources = manifest_result.resources.clone();
+    let pack_id = task_after_manifest.cache_index_id.clone();
 
     let mut download_stream = stream::iter(resources.into_iter())
         .map(|resource| {
             let state = state.clone();
             let aborted = Arc::clone(&aborted);
+            let pack_id = pack_id.clone();
             async move {
                 if aborted.load(Ordering::Relaxed) {
                     return Err("task cancelled or aborted".to_string());
@@ -2154,8 +2214,12 @@ async fn execute_download_runtime_task(state: &AppState, task_id: &str) -> Resul
                     });
                 }
 
-                let cache_entry =
-                    fetch_and_cache_download_runtime_resource(&state, &resource.url).await?;
+                let cache_entry = fetch_and_cache_download_runtime_resource(
+                    &state,
+                    Some(&pack_id),
+                    &resource.url,
+                )
+                .await?;
 
                 Ok(DownloadChunkResult {
                     size_bytes: cache_entry.size_bytes,
@@ -2166,6 +2230,7 @@ async fn execute_download_runtime_task(state: &AppState, task_id: &str) -> Resul
         .buffer_unordered(CONCURRENT_RESOURCE_DOWNLOAD_WORKERS);
 
     let mut last_progress_flush = tokio::time::Instant::now();
+    let mut last_sqlite_persist = tokio::time::Instant::now();
 
     while let Some(result) = download_stream.next().await {
         let Some(current_task) = read_download_runtime_task(state, task_id).await else {
@@ -2192,14 +2257,21 @@ async fn execute_download_runtime_task(state: &AppState, task_id: &str) -> Resul
         }
         downloaded_resources = downloaded_resources.saturating_add(1);
 
-        let should_flush = should_flush_download_runtime_progress(downloaded_resources, total_resources)
-            || last_progress_flush.elapsed() >= Duration::from_millis(400);
+        let should_flush =
+            should_flush_download_runtime_progress(downloaded_resources, total_resources)
+                || last_progress_flush.elapsed() >= Duration::from_millis(500);
 
         if !should_flush {
             continue;
         }
 
         last_progress_flush = tokio::time::Instant::now();
+        let persist_to_sqlite =
+            downloaded_resources == total_resources
+                || last_sqlite_persist.elapsed() >= DOWNLOAD_PROGRESS_PERSIST_INTERVAL;
+        if persist_to_sqlite {
+            last_sqlite_persist = tokio::time::Instant::now();
+        }
         let speed = speed_tracker.update(network_transferred_bytes);
 
         let estimated_total_size_bytes = estimate_download_task_total_size_bytes(
@@ -2207,19 +2279,25 @@ async fn execute_download_runtime_task(state: &AppState, task_id: &str) -> Resul
             downloaded_resources,
             total_resources,
         );
-        let _ = update_download_runtime_task(state, task_id, |mut task| {
-            task.playback_manifest_url = Some(manifest_result.playback_manifest_url.clone());
-            task.total_resources = total_resources;
-            task.downloaded_resources = downloaded_resources;
-            task.size_bytes = completed_size_bytes;
-            task.current_size_bytes = completed_size_bytes;
-            task.estimated_total_size_bytes = estimated_total_size_bytes;
-            task.download_speed_bytes_per_second = speed;
-            task.progress = calculate_download_task_progress(downloaded_resources, total_resources);
-            task.error_message = None;
-            task.updated_at = crate::current_timestamp_ms();
-            task
-        })
+        let _ = update_download_runtime_task_with_persistence(
+            state,
+            task_id,
+            persist_to_sqlite,
+            |mut task| {
+                task.playback_manifest_url = Some(manifest_result.playback_manifest_url.clone());
+                task.total_resources = total_resources;
+                task.downloaded_resources = downloaded_resources;
+                task.size_bytes = completed_size_bytes;
+                task.current_size_bytes = completed_size_bytes;
+                task.estimated_total_size_bytes = estimated_total_size_bytes;
+                task.download_speed_bytes_per_second = speed;
+                task.progress =
+                    calculate_download_task_progress(downloaded_resources, total_resources);
+                task.error_message = None;
+                task.updated_at = crate::current_timestamp_ms();
+                task
+            },
+        )
         .await
         .map_err(|error| error.message)?;
     }

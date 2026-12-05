@@ -120,11 +120,11 @@
         );
         assert_eq!(
             payload.get("sqlite_schema_version"),
-            Some(&Value::Number(3.into()))
+            Some(&Value::Number(4.into()))
         );
         assert_eq!(
             payload.get("sqlite_migration_count"),
-            Some(&Value::Number(3.into()))
+            Some(&Value::Number(4.into()))
         );
         assert_eq!(
             payload.get("version"),

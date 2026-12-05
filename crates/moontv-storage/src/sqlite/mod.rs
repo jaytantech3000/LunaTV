@@ -2,6 +2,7 @@ mod db;
 mod migrations;
 
 pub use db::{
-    DesktopSqlite, ProfileMutationWrite, ProfileOutboxRecord, ProfileRemoteMergeWrite,
-    ProfileRemoteSnapshotWrite, ProfileSyncWorkerState, SqliteDatabaseInfo,
+    DesktopSqlite, DownloadPackEntry, ProfileMutationWrite, ProfileOutboxRecord,
+    ProfileRemoteMergeWrite, ProfileRemoteSnapshotWrite, ProfileSyncWorkerState,
+    SqliteDatabaseInfo,
 };

@@ -166,7 +166,7 @@ fn cache_key(url: &str) -> String {
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp_path = path.with_extension(format!("tmp-{}", std::process::id()));
     fs::write(&tmp_path, bytes)?;
-    if let Err(error) = fs::rename(&tmp_path, path) {
+    if let Err(error) = crate::rename_with_windows_retry(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(error);
     }

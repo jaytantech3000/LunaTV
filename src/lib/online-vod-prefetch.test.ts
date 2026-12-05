@@ -47,4 +47,17 @@ describe('online VOD prefetch preferences', () => {
       windowMode: '30s',
     });
   });
+
+  it('defaults desktop to enabled with a 60 second window while respecting explicit disable', () => {
+    expect(readOnlineVodPrefetchPreferences({ isDesktop: true })).toEqual({
+      enabled: true,
+      windowMode: '60s',
+    });
+
+    window.localStorage.setItem('onlineVodPrefetchEnabled', 'false');
+    expect(readOnlineVodPrefetchPreferences({ isDesktop: true })).toEqual({
+      enabled: false,
+      windowMode: '60s',
+    });
+  });
 });

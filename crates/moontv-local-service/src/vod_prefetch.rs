@@ -3,7 +3,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -25,9 +25,11 @@ use crate::{
 
 const VOD_PREFETCH_SESSION_FILE_NAME: &str = "vod-prefetch-session.json";
 const MAX_SESSION_ID_LENGTH: usize = 128;
-const PREFETCH_RETRY_COUNT: usize = 2;
+const PREFETCH_RETRY_COUNT: usize = 3;
+const PREFETCH_RETRY_DELAYS_MS: [u64; 3] = [1_000, 3_000, 8_000];
+const MAX_CONSECUTIVE_PREFETCH_FAILURES: usize = 5;
 const MAX_VOD_PREFETCH_SEGMENTS: usize = 10_000;
-const VOD_PREFETCH_CONCURRENCY: usize = 3;
+const VOD_PREFETCH_CONCURRENCY: usize = 2;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,6 +124,7 @@ struct ActiveVodPrefetchSession {
     manifest_url: String,
     window_mode: VodPrefetchWindowMode,
     last_segment_url: Option<String>,
+    cursor: Arc<StdMutex<Option<String>>>,
     generation: u64,
     cancellation: Arc<AtomicBool>,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -133,7 +136,7 @@ struct VodPrefetchTaskConfig {
     session_id: String,
     manifest_url: String,
     window_mode: VodPrefetchWindowMode,
-    last_segment_url: Option<String>,
+    cursor: Arc<StdMutex<Option<String>>>,
     generation: u64,
     cancellation: Arc<AtomicBool>,
 }
@@ -231,11 +234,12 @@ impl VodPrefetchManager {
                 failure_reason: None,
                 can_retry: false,
             };
+            let cursor = Arc::new(StdMutex::new(None));
             let task = VodPrefetchTaskConfig {
                 session_id: request.session_id.clone(),
                 manifest_url: request.manifest_url.clone(),
                 window_mode: request.window_mode,
-                last_segment_url: None,
+                cursor: Arc::clone(&cursor),
                 generation,
                 cancellation: Arc::clone(&cancellation),
             };
@@ -247,6 +251,7 @@ impl VodPrefetchManager {
                 manifest_url: request.manifest_url,
                 window_mode: request.window_mode,
                 last_segment_url: None,
+                cursor,
                 generation,
                 cancellation,
                 task: None,
@@ -307,28 +312,31 @@ impl VodPrefetchManager {
 
         let task = {
             let mut inner = self.inner.lock().await;
-            let (session_id, manifest_url, window_mode, last_segment_url) = {
+            let (session_id, manifest_url, window_mode, cursor) = {
                 let Some(active) = inner.active.as_mut() else {
                     return Err(AppError::bad_request("没有可推进的 VOD 预取会话"));
                 };
                 if active.session_id != request.session_id {
                     return Err(AppError::bad_request("VOD 预取会话已过期"));
                 }
-                active.last_segment_url = Some(request.segment_url);
+                active.last_segment_url = Some(request.segment_url.clone());
+                if let Ok(mut guard) = active.cursor.lock() {
+                    *guard = Some(request.segment_url);
+                }
                 if active.window_mode.is_full_episode()
                     || matches!(active.status.state, VodPrefetchTaskState::Paused)
                 {
                     return Ok(active.status.clone());
                 }
-                active.cancellation.store(true, Ordering::Release);
-                if let Some(active_task) = active.task.take() {
-                    active_task.abort();
+                // 滑动窗口任务仍在运行时不中断正在下载的分片，仅推进游标让循环增量补齐后续窗口。
+                if active.task.is_some() {
+                    return Ok(active.status.clone());
                 }
                 (
                     active.session_id.clone(),
                     active.manifest_url.clone(),
                     active.window_mode,
-                    active.last_segment_url.clone(),
+                    Arc::clone(&active.cursor),
                 )
             };
             inner.next_generation = inner.next_generation.wrapping_add(1);
@@ -357,7 +365,7 @@ impl VodPrefetchManager {
                 session_id,
                 manifest_url,
                 window_mode,
-                last_segment_url,
+                cursor,
                 generation,
                 cancellation,
             }
@@ -373,7 +381,7 @@ impl VodPrefetchManager {
         validate_session_id(session_id)?;
         let task = {
             let mut inner = self.inner.lock().await;
-            let (active_session_id, manifest_url, window_mode, last_segment_url) = {
+            let (active_session_id, manifest_url, window_mode, cursor) = {
                 let Some(active) = inner.active.as_mut() else {
                     return Err(AppError::bad_request("没有可重试的 VOD 预取会话"));
                 };
@@ -387,7 +395,7 @@ impl VodPrefetchManager {
                     active.session_id.clone(),
                     active.manifest_url.clone(),
                     active.window_mode,
-                    active.last_segment_url.clone(),
+                    Arc::clone(&active.cursor),
                 )
             };
             inner.next_generation = inner.next_generation.wrapping_add(1);
@@ -411,7 +419,7 @@ impl VodPrefetchManager {
                 session_id: active_session_id,
                 manifest_url,
                 window_mode,
-                last_segment_url,
+                cursor,
                 generation,
                 cancellation,
             }
@@ -596,7 +604,7 @@ impl VodPrefetchManager {
             .session_file_path
             .with_extension(format!("json.tmp-{}", std::process::id()));
         fs::write(&temporary_path, payload)?;
-        if let Err(error) = fs::rename(&temporary_path, &self.session_file_path) {
+        if let Err(error) = crate::rename_with_windows_retry(&temporary_path, &self.session_file_path) {
             let _ = fs::remove_file(temporary_path);
             return Err(error);
         }
@@ -695,7 +703,11 @@ async fn prefetch_single_resource(
                 Err(error) => {
                     last_error = Some(error);
                     if attempt + 1 < PREFETCH_RETRY_COUNT {
-                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                        let delay_ms = PREFETCH_RETRY_DELAYS_MS
+                            .get(attempt)
+                            .copied()
+                            .unwrap_or(8_000);
+                        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                     }
                 }
             }
@@ -720,38 +732,72 @@ async fn prefetch_vod_assets(
     let manifest = String::from_utf8(manifest_asset.body)
         .map_err(|_| AppError::bad_request("VOD 预取仅支持 UTF-8 媒体清单"))?;
     let segments = parse_media_playlist(&manifest)?;
-    let resources = select_resources_for_prefetch(
-        &segments,
-        task.window_mode,
-        task.last_segment_url.as_deref(),
-    );
-    manager.set_queue(task.generation, resources.len()).await;
+    let mut processed_urls = BTreeSet::new();
+    let mut total_queued = 0_usize;
+    let mut consecutive_failures = 0_usize;
 
-    let mut stream = stream::iter(resources)
-        .map(|resource| {
-            let state = state.clone();
-            let task = task.clone();
-            async move {
-                if task.cancellation.load(Ordering::Acquire) {
-                    return Ok((false, true));
+    loop {
+        let current_cursor = task
+            .cursor
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let resources = select_resources_for_prefetch(
+            &segments,
+            task.window_mode,
+            current_cursor.as_deref(),
+        )
+        .into_iter()
+        .filter(|resource| processed_urls.insert(resource.url.clone()))
+        .collect::<Vec<_>>();
+
+        if resources.is_empty() {
+            break;
+        }
+
+        total_queued = total_queued.saturating_add(resources.len());
+        manager.set_queue(task.generation, total_queued).await;
+
+        let mut stream = stream::iter(resources)
+            .map(|resource| {
+                let state = state.clone();
+                let task = task.clone();
+                async move {
+                    if task.cancellation.load(Ordering::Acquire) {
+                        return Ok((false, true));
+                    }
+                    let cache_hit = prefetch_single_resource(&state, &task, &resource).await?;
+                    Ok::<_, AppError>((cache_hit, false))
                 }
-                let cache_hit = prefetch_single_resource(&state, &task, &resource).await?;
-                Ok::<_, AppError>((cache_hit, false))
-            }
-        })
-        .buffered(VOD_PREFETCH_CONCURRENCY);
+            })
+            .buffered(VOD_PREFETCH_CONCURRENCY);
 
-    while let Some(result) = stream.next().await {
-        if task.cancellation.load(Ordering::Acquire) {
-            return Ok(());
+        while let Some(result) = stream.next().await {
+            if task.cancellation.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            match result {
+                Ok((cache_hit, cancelled)) => {
+                    if cancelled {
+                        return Ok(());
+                    }
+                    consecutive_failures = 0;
+                    manager
+                        .record_prefetched_asset(task.generation, cache_hit)
+                        .await;
+                }
+                Err(error) => {
+                    consecutive_failures = consecutive_failures.saturating_add(1);
+                    if consecutive_failures >= MAX_CONSECUTIVE_PREFETCH_FAILURES {
+                        return Err(error);
+                    }
+                }
+            }
         }
-        let (cache_hit, cancelled) = result?;
-        if cancelled {
-            return Ok(());
+
+        if task.window_mode.is_full_episode() {
+            break;
         }
-        manager
-            .record_prefetched_asset(task.generation, cache_hit)
-            .await;
     }
     Ok(())
 }
