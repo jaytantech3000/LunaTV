@@ -93,7 +93,9 @@ describe('playback rebuffer guard', () => {
       value: createMockTimeRanges([[80, 92.5]]),
     });
 
-    const pauseSpy = jest.spyOn(video, 'pause').mockImplementation(() => {});
+    const pauseSpy = jest
+      .spyOn(video, 'pause')
+      .mockImplementation(() => undefined);
     const detach = attachPlaybackRebufferGuard(video, {
       targetBufferSeconds: 12,
     });

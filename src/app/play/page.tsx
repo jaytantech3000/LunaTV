@@ -48,7 +48,6 @@ import {
   mergeLatestEpisodeCountWithoutRegression,
 } from '@/lib/follow-updates';
 import { HlsFatalErrorRecovery, HlsFatalErrorType } from '@/lib/hls-recovery';
-import { attachPlaybackRebufferGuard } from '@/lib/playback-rebuffer-guard';
 import {
   advanceOnlineVodPrefetch,
   getOnlineVodPrefetchStatus,
@@ -61,6 +60,7 @@ import {
   stopOnlineVodPrefetch,
   updateOnlineVodPrefetchPreferences,
 } from '@/lib/online-vod-prefetch';
+import { attachPlaybackRebufferGuard } from '@/lib/playback-rebuffer-guard';
 import {
   preferBestPlaybackSource,
   searchPlaybackSources,
