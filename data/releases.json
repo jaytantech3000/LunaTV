@@ -1,7 +1,69 @@
 {
-  "generatedAt": "2026-09-20T11:06:07.270Z",
+  "generatedAt": "2026-12-05T11:31:50.761Z",
   "repository": "jaytantech3000/LunaTV",
   "releases": [
+    {
+      "id": "470248836",
+      "tagName": "desktop-v201.0.0-beta.2",
+      "version": "201.0.0-beta.2",
+      "name": "LunaTV Desktop 201.0.0 Beta 2",
+      "prerelease": true,
+      "publishedAt": "2026-12-05T11:07:01Z",
+      "htmlUrl": "https://github.com/jaytantech3000/LunaTV/releases/tag/desktop-v201.0.0-beta.2",
+      "notes": "**Full Changelog**: https://github.com/jaytantech3000/LunaTV/compare/desktop-v201.0.0-beta.1...desktop-v201.0.0-beta.2",
+      "changeSummary": {
+        "en": {
+          "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v201.0.0-beta.1...desktop-v201.0.0-beta.2",
+          "added": [],
+          "changed": [],
+          "fixed": [
+            "desktop: fix eslint empty-function error in rebuffer guard test"
+          ],
+          "other": []
+        },
+        "zh-CN": {
+          "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v201.0.0-beta.1...desktop-v201.0.0-beta.2",
+          "added": [],
+          "changed": [],
+          "fixed": [
+            "桌面端：fix eslint empty-function error in rebuffer guard test"
+          ],
+          "other": []
+        }
+      },
+      "assets": [
+        {
+          "fileName": "LunaTV.Desktop_201.0.0-beta.2_windows-x64-setup.exe",
+          "platformLabel": "Windows x64",
+          "downloadUrl": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_windows-x64-setup.exe",
+          "size": 32712444
+        },
+        {
+          "fileName": "LunaTV.Desktop_201.0.0-beta.2_macos-arm64.app.tar.gz",
+          "platformLabel": "macOS Apple Silicon",
+          "downloadUrl": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-arm64.app.tar.gz",
+          "size": 38053074
+        },
+        {
+          "fileName": "LunaTV.Desktop_201.0.0-beta.2_macos-arm64.dmg",
+          "platformLabel": "macOS Apple Silicon",
+          "downloadUrl": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-arm64.dmg",
+          "size": 38498652
+        },
+        {
+          "fileName": "LunaTV.Desktop_201.0.0-beta.2_macos-x64.app.tar.gz",
+          "platformLabel": "macOS Intel",
+          "downloadUrl": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-x64.app.tar.gz",
+          "size": 38682387
+        },
+        {
+          "fileName": "LunaTV.Desktop_201.0.0-beta.2_macos-x64.dmg",
+          "platformLabel": "macOS Intel",
+          "downloadUrl": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-x64.dmg",
+          "size": 39261954
+        }
+      ]
+    },
     {
       "id": "392399086",
       "tagName": "desktop-v200.0.1-beta.55",
@@ -3456,14 +3518,18 @@
       "changeSummary": {
         "en": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.1-beta.1...desktop-v200.0.1-beta.2",
-          "added": [],
+          "added": [
+            "compact desktop release cards"
+          ],
           "changed": [],
           "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.1-beta.1...desktop-v200.0.1-beta.2",
-          "added": [],
+          "added": [
+            "精简桌面版本卡片"
+          ],
           "changed": [],
           "fixed": [],
           "other": []
@@ -3517,14 +3583,18 @@
           "added": [],
           "changed": [],
           "fixed": [],
-          "other": []
+          "other": [
+            "desktop: bump prerelease base to 200.0.1"
+          ]
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.23...desktop-v200.0.1-beta.1",
           "added": [],
           "changed": [],
           "fixed": [],
-          "other": []
+          "other": [
+            "桌面端：bump 预发布 base to 200.0.1"
+          ]
         }
       },
       "assets": [
@@ -3636,14 +3706,18 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0...desktop-v200.0.0-beta.23",
           "added": [],
           "changed": [],
-          "fixed": [],
+          "fixed": [
+            "desktop: fall back to proxy updater after github timeout"
+          ],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0...desktop-v200.0.0-beta.23",
           "added": [],
           "changed": [],
-          "fixed": [],
+          "fixed": [
+            "桌面端：fall back to proxy updater after github timeout"
+          ],
           "other": []
         }
       },
@@ -3754,15 +3828,25 @@
       "changeSummary": {
         "en": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.19...desktop-v200.0.0-beta.20",
-          "added": [],
-          "changed": [],
+          "added": [
+            "support resumable desktop update downloads"
+          ],
+          "changed": [
+            "replace native release confirm dialog",
+            "unify desktop dialog chrome"
+          ],
           "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.19...desktop-v200.0.0-beta.20",
-          "added": [],
-          "changed": [],
+          "added": [
+            "支持 resumable 桌面端 update downloads"
+          ],
+          "changed": [
+            "replace native 发布 confirm dialog",
+            "unify 桌面端 dialog chrome"
+          ],
           "fixed": [],
           "other": []
         }
@@ -3814,14 +3898,18 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.18...desktop-v200.0.0-beta.19",
           "added": [],
           "changed": [],
-          "fixed": [],
+          "fixed": [
+            "load desktop release history in static shell"
+          ],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.18...desktop-v200.0.0-beta.19",
           "added": [],
           "changed": [],
-          "fixed": [],
+          "fixed": [
+            "load 桌面端 发布 history in static shell"
+          ],
           "other": []
         }
       },
@@ -3988,18 +4076,14 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.14...desktop-v200.0.0-beta.15",
           "added": [],
           "changed": [],
-          "fixed": [
-            "desktop: bypass windows loopback listener failures"
-          ],
+          "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.14...desktop-v200.0.0-beta.15",
           "added": [],
           "changed": [],
-          "fixed": [
-            "桌面端：bypass windows loopback listener failures"
-          ],
+          "fixed": [],
           "other": []
         }
       },
@@ -4108,18 +4192,14 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.12...desktop-v200.0.0-beta.13",
           "added": [],
           "changed": [],
-          "fixed": [
-            "desktop: stabilize windows local service and updater UX"
-          ],
+          "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.12...desktop-v200.0.0-beta.13",
           "added": [],
           "changed": [],
-          "fixed": [
-            "桌面端：stabilize windows local service and updater UX"
-          ],
+          "fixed": [],
           "other": []
         }
       },
@@ -4458,18 +4538,14 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.5...desktop-v200.0.0-beta.7",
           "added": [],
           "changed": [],
-          "fixed": [
-            "simplify desktop updater panel actions"
-          ],
+          "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.5...desktop-v200.0.0-beta.7",
           "added": [],
           "changed": [],
-          "fixed": [
-            "simplify 桌面更新器 panel actions"
-          ],
+          "fixed": [],
           "other": []
         }
       },
@@ -4576,27 +4652,17 @@
       "changeSummary": {
         "en": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.4...desktop-v200.0.0-beta.5",
-          "added": [
-            "desktop: add admin migration and config refresh",
-            "desktop: add diagnostics upload relay"
-          ],
+          "added": [],
           "changed": [],
           "fixed": [],
-          "other": [
-            "avoid desktop docker release runs"
-          ]
+          "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.4...desktop-v200.0.0-beta.5",
-          "added": [
-            "桌面端：增加 admin migration and config refresh",
-            "桌面端：增加 diagnostics upload relay"
-          ],
+          "added": [],
           "changed": [],
           "fixed": [],
-          "other": [
-            "避免桌面端 docker 发布 runs"
-          ]
+          "other": []
         }
       },
       "assets": [
@@ -4646,18 +4712,14 @@
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.3...desktop-v200.0.0-beta.4",
           "added": [],
           "changed": [],
-          "fixed": [
-            "desktop: stabilize updater download flow"
-          ],
+          "fixed": [],
           "other": []
         },
         "zh-CN": {
           "compareUrl": "https://github.com/jaytantech3000/LunaTV/compare/desktop-v200.0.0-beta.3...desktop-v200.0.0-beta.4",
           "added": [],
           "changed": [],
-          "fixed": [
-            "桌面端：stabilize updater download flow"
-          ],
+          "fixed": [],
           "other": []
         }
       },
