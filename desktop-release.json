@@ -1,7 +1,7 @@
 {
-  "version": "200.0.1-beta.55",
+  "version": "201.0.0-beta.2",
   "upstreamVersion": "100.1.3",
-  "releaseTag": "desktop-v200.0.1-beta.55",
-  "publishedAt": "2026-09-20T10:46:02Z",
+  "releaseTag": "desktop-v201.0.0-beta.2",
+  "publishedAt": "2026-12-05T11:07:01Z",
   "prerelease": true
 }
