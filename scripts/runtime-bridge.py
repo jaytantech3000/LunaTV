@@ -48,6 +48,8 @@ ACTIONS: dict[str, list[str]] = {
         "src/lib/playback-rebuffer-guard.test.ts",
     ],
     "build-frontend": ["pnpm", "desktop:build:frontend"],
+    "ci-status": ["gh", "run", "list", "-R", "jaytantech3000/LunaTV", "-L", "5"],
+    "ci-view": ["gh", "run", "view", "-R", "jaytantech3000/LunaTV"],
     "push-desktop": ["git", "push", "origin", "desktop", "--tags"],
 }
 
@@ -203,8 +205,13 @@ class RuntimeBridgeDaemon:
 
         if do_build:
             raw_tag = trigger.get("tag")
+            raw_run_id = trigger.get("run_id")
             if action == "push-desktop" and isinstance(raw_tag, str) and raw_tag.strip():
                 cmd = ["git", "push", "origin", "desktop", raw_tag.strip()]
+            elif action == "ci-view" and raw_run_id is not None:
+                cmd = ["gh", "run", "view", "-R", "jaytantech3000/LunaTV", str(raw_run_id).strip()]
+                if trigger.get("log_failed"):
+                    cmd.append("--log-failed")
             else:
                 cmd = self.actions.get(action)
             if not cmd:

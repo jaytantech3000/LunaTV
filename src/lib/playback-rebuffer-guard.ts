@@ -47,6 +47,7 @@ export function attachPlaybackRebufferGuard(
   let holdStartedAt = 0;
   let pollTimer: number | null = null;
   let disposed = false;
+  let hasStartedPlaying = false;
 
   const clearPollTimer = () => {
     if (pollTimer !== null) {
@@ -96,7 +97,14 @@ export function attachPlaybackRebufferGuard(
   };
 
   const handleWaiting = () => {
-    if (disposed || holding || video.paused || video.ended) {
+    if (
+      disposed ||
+      holding ||
+      !hasStartedPlaying ||
+      video.currentTime < 1.5 ||
+      video.paused ||
+      video.ended
+    ) {
       return;
     }
 
@@ -130,6 +138,13 @@ export function attachPlaybackRebufferGuard(
     pollTimer = window.setInterval(checkBufferAndMaybeResume, pollIntervalMs);
   };
 
+  const handlePlaying = () => {
+    hasStartedPlaying = true;
+    if (holding) {
+      releaseHold(false);
+    }
+  };
+
   const handlePlay = () => {
     // If the user explicitly hits Play while we are holding, respect them immediately.
     if (holding) {
@@ -144,12 +159,23 @@ export function attachPlaybackRebufferGuard(
   };
 
   const handleEnded = () => {
+    hasStartedPlaying = false;
+    if (holding) {
+      releaseHold(false);
+    }
+  };
+
+  const handleLoadStart = () => {
+    hasStartedPlaying = false;
     if (holding) {
       releaseHold(false);
     }
   };
 
   video.addEventListener('waiting', handleWaiting);
+  video.addEventListener('playing', handlePlaying);
+  video.addEventListener('loadstart', handleLoadStart);
+  video.addEventListener('emptied', handleLoadStart);
   video.addEventListener('progress', checkBufferAndMaybeResume);
   video.addEventListener('canplay', checkBufferAndMaybeResume);
   video.addEventListener('canplaythrough', checkBufferAndMaybeResume);
@@ -161,6 +187,9 @@ export function attachPlaybackRebufferGuard(
     disposed = true;
     releaseHold(false);
     video.removeEventListener('waiting', handleWaiting);
+    video.removeEventListener('playing', handlePlaying);
+    video.removeEventListener('loadstart', handleLoadStart);
+    video.removeEventListener('emptied', handleLoadStart);
     video.removeEventListener('progress', checkBufferAndMaybeResume);
     video.removeEventListener('canplay', checkBufferAndMaybeResume);
     video.removeEventListener('canplaythrough', checkBufferAndMaybeResume);

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex as StdMutex, OnceLock, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -366,11 +366,15 @@ pub struct AppState {
     vod_prefetch: VodPrefetchManager,
     image_flights: Arc<Mutex<HashMap<String, Arc<ImageFlight>>>>,
     vod_flights: Arc<Mutex<HashMap<String, Arc<VodFlight>>>>,
+    active_vod_playback_requests: Arc<AtomicUsize>,
+    last_vod_playback_activity_ms: Arc<AtomicU64>,
     download_engine: Arc<RwLock<DesktopDownloadEngine>>,
     download_engine_snapshot_tx: watch::Sender<DesktopDownloadEngineSnapshot>,
     download_runtime_active_tasks: Arc<Mutex<BTreeSet<String>>>,
     download_runtime_schedule_lock: Arc<Mutex<()>>,
     download_cache_bytes: Arc<AtomicU64>,
+    last_disk_space_check_ms: Arc<AtomicU64>,
+    cached_free_disk_bytes: Arc<AtomicU64>,
     download_pack_write_lock: Arc<StdMutex<()>>,
     profile_sync: ProfileSyncClient,
     profile_sync_session: Arc<RwLock<ProfileSyncSessionState>>,
@@ -569,11 +573,15 @@ impl AppState {
             vod_prefetch,
             image_flights: Arc::new(Mutex::new(HashMap::new())),
             vod_flights: Arc::new(Mutex::new(HashMap::new())),
+            active_vod_playback_requests: Arc::new(AtomicUsize::new(0)),
+            last_vod_playback_activity_ms: Arc::new(AtomicU64::new(0)),
             download_engine: Arc::new(RwLock::new(download_engine)),
             download_engine_snapshot_tx,
             download_runtime_active_tasks: Arc::new(Mutex::new(BTreeSet::new())),
             download_runtime_schedule_lock: Arc::new(Mutex::new(())),
             download_cache_bytes: Arc::new(AtomicU64::new(initial_download_cache_bytes)),
+            last_disk_space_check_ms: Arc::new(AtomicU64::new(0)),
+            cached_free_disk_bytes: Arc::new(AtomicU64::new(u64::MAX)),
             download_pack_write_lock: Arc::new(StdMutex::new(())),
             profile_sync: ProfileSyncClient::new(reqwest::Client::new()),
             profile_sync_session: Arc::new(RwLock::new(ProfileSyncSessionState::default())),
@@ -747,6 +755,25 @@ impl AppState {
             flight.completion_tx.send_replace(Some(result));
             flights.remove(url);
         }
+    }
+
+    pub(crate) fn begin_vod_playback_request(&self) -> VodPlaybackActivityGuard {
+        self.active_vod_playback_requests
+            .fetch_add(1, Ordering::AcqRel);
+        self.last_vod_playback_activity_ms
+            .store(current_timestamp_ms(), Ordering::Release);
+        VodPlaybackActivityGuard {
+            active_requests: Arc::clone(&self.active_vod_playback_requests),
+            last_activity_ms: Arc::clone(&self.last_vod_playback_activity_ms),
+        }
+    }
+
+    pub(crate) fn is_vod_playback_active(&self) -> bool {
+        if self.active_vod_playback_requests.load(Ordering::Acquire) > 0 {
+            return true;
+        }
+        let last = self.last_vod_playback_activity_ms.load(Ordering::Acquire);
+        last > 0 && current_timestamp_ms().saturating_sub(last) < 2_500
     }
 
     pub(crate) async fn acquire_vod_flight(
@@ -950,6 +977,32 @@ impl AppState {
             });
     }
 
+    fn ensure_sufficient_disk_space(&self, incoming_bytes: u64) -> Result<()> {
+        let now = current_timestamp_ms();
+        let last_check = self.last_disk_space_check_ms.load(Ordering::Relaxed);
+        let free_bytes = if last_check == 0 || now.saturating_sub(last_check) >= 5_000 {
+            if let Some(detected) = available_disk_space_bytes(&self.download_runtime_dir()) {
+                self.cached_free_disk_bytes
+                    .store(detected, Ordering::Relaxed);
+                self.last_disk_space_check_ms.store(now, Ordering::Relaxed);
+                detected
+            } else {
+                return Ok(());
+            }
+        } else {
+            self.cached_free_disk_bytes.load(Ordering::Relaxed)
+        };
+
+        let required = MIN_FREE_DISK_SPACE_BYTES.saturating_add(incoming_bytes);
+        if free_bytes < required {
+            let free_gb = free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+            anyhow::bail!(
+                "磁盘剩余空间不足（当前仅剩约 {free_gb:.1} GB，系统预留 2 GB 安全空间），请先清理磁盘或删除部分已下载视频后再继续"
+            );
+        }
+        Ok(())
+    }
+
     fn write_cached_download(
         &self,
         url: &str,
@@ -965,6 +1018,7 @@ impl AppState {
         }
 
         self.ensure_download_runtime_dirs()?;
+        self.ensure_sufficient_disk_space(body.len() as u64)?;
         let body_path = self.cached_download_body_path(url);
         let old_size = fs::metadata(&body_path).map(|m| m.len()).unwrap_or(0);
         let current_size = self
@@ -1017,6 +1071,7 @@ impl AppState {
         }
 
         self.ensure_download_runtime_dirs()?;
+        self.ensure_sufficient_disk_space(body.len() as u64)?;
         let _pack_guard = self
             .download_pack_write_lock
             .lock()
@@ -5832,8 +5887,71 @@ fn normalize_optional_text(value: Option<&str>) -> Option<String> {
 
 static ATOMIC_WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub(crate) const DOWNLOAD_RUNTIME_CACHE_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub(crate) const DOWNLOAD_RUNTIME_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 pub(crate) const MAX_DOWNLOAD_CACHE_ENTRY_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MIN_FREE_DISK_SPACE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+pub(crate) struct VodPlaybackActivityGuard {
+    active_requests: Arc<AtomicUsize>,
+    last_activity_ms: Arc<AtomicU64>,
+}
+
+impl Drop for VodPlaybackActivityGuard {
+    fn drop(&mut self) {
+        self.active_requests.fetch_sub(1, Ordering::AcqRel);
+        self.last_activity_ms
+            .store(current_timestamp_ms(), Ordering::Release);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn available_disk_space_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lp_directory_name: *const u16,
+            lp_free_bytes_available_to_caller: *mut u64,
+            lp_total_number_of_bytes: *mut u64,
+            lp_total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_available: u64 = 0;
+    let mut total: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_available,
+            &mut total,
+            &mut total_free,
+        )
+    };
+    (ok != 0).then_some(free_available)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn available_disk_space_bytes(path: &Path) -> Option<u64> {
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    let output = std::process::Command::new("df")
+        .arg("-k")
+        .arg(dir)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let data_line = stdout.lines().nth(1)?;
+    let available_kb = data_line.split_whitespace().nth(3)?.parse::<u64>().ok()?;
+    Some(available_kb.saturating_mul(1024))
+}
 
 // Windows 上 Defender 等实时扫描软件可能会短暂占用新建的临时文件，
 // 导致 fs::rename 返回 PermissionDenied / os error 5 / 32；做短退避重试可避免误报失败。
@@ -7309,23 +7427,6 @@ fn resolve_vod_proxy_request(
         upstream_url,
         api_site,
     })
-}
-
-async fn fetch_vod_proxy_upstream(
-    client: &reqwest::Client,
-    api_site: &ApiSite,
-    upstream_url: &str,
-    request_headers: &HeaderMap,
-) -> AppResult<reqwest::Response> {
-    fetch_vod_proxy_upstream_with_timeout(
-        client,
-        api_site,
-        upstream_url,
-        request_headers,
-        false,
-        DEFAULT_PROXY_TIMEOUT_MS,
-    )
-    .await
 }
 
 pub(crate) async fn fetch_vod_proxy_upstream_with_timeout(

@@ -1822,6 +1822,14 @@ async fn fetch_and_cache_download_runtime_resource(
         return Ok(entry);
     }
 
+    // 在线点播正在活跃加载时，离线下载短暂让出带宽，保证点播优先流畅播放。
+    for _ in 0..20 {
+        if !state.is_vod_playback_active() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
     let mut last_error = String::new();
     for attempt in 1..=MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES + 1 {
         let fetched_response =
@@ -1882,7 +1890,8 @@ async fn fetch_and_cache_download_runtime_resource(
             Err(error) => {
                 last_error = error.to_string();
                 let is_quota_error = last_error.contains("quota exceeded")
-                    || last_error.contains("exceeds");
+                    || last_error.contains("exceeds")
+                    || last_error.contains("磁盘剩余空间不足");
                 if attempt <= MAX_DOWNLOAD_RESOURCE_FETCH_RETRIES && !is_quota_error {
                     wait_for_download_resource_retry(attempt).await;
                     continue;

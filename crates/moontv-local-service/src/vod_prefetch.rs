@@ -690,6 +690,13 @@ async fn prefetch_single_resource(
     }
     let cache_hit = state.read_cached_online_vod_asset(&resource.url).is_some();
     if !cache_hit {
+        // 如果播放器本身正在拉取分片，后台预取短暂让行，优先保障点播流畅。
+        for _ in 0..10 {
+            if task.cancellation.load(Ordering::Acquire) || !state.is_vod_playback_active() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
         let mut last_error = None;
         for attempt in 0..PREFETCH_RETRY_COUNT {
             if task.cancellation.load(Ordering::Acquire) {
@@ -724,6 +731,12 @@ async fn prefetch_vod_assets(
     manager: &VodPrefetchManager,
     task: &VodPrefetchTaskConfig,
 ) -> AppResult<()> {
+    if task.cancellation.load(Ordering::Acquire) {
+        return Ok(());
+    }
+
+    // 刚起播时让出 1.5 秒，优先保证播放器拿到首帧不抢占宽带。
+    tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
     if task.cancellation.load(Ordering::Acquire) {
         return Ok(());
     }

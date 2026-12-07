@@ -63,6 +63,12 @@ describe('playback rebuffer guard', () => {
       onNotice,
     });
 
+    // Waiting before initial playback starts must NOT pause startup.
+    video.dispatchEvent(new Event('waiting'));
+    expect(pauseSpy).not.toHaveBeenCalled();
+
+    // Once playback has started, a mid-stream stall holds until 12s cushion builds.
+    video.dispatchEvent(new Event('playing'));
     video.dispatchEvent(new Event('waiting'));
     expect(pauseSpy).toHaveBeenCalledTimes(1);
     expect(onNotice).toHaveBeenLastCalledWith(
