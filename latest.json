@@ -1,31 +1,31 @@
 {
-  "version": "201.0.0-beta.2",
+  "version": "201.0.0-beta.3",
   "notes": "",
-  "pub_date": "2026-12-05T11:28:13.184Z",
+  "pub_date": "2026-12-07T03:16:03.829Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEcvTm1zNFBwOTQwTUQxbjNLeE5lLzZSOUJXejRZTFljcmN5TE90L0pNVGZ0Zi9DT2lvZzZmZ0tjY3VmVlV1UTZSQ0dlVnplUHh5K0FCcFk5aVVmSHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDY5Mzc0CWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5nego0YThxVGtFTXVYK3dHQ2x0NHpwTmsvV0thbFl4SFBVVWwzd0VHVlcwNkgrMHV2Q1JQc1RXZW5Dd01XM0JiZjJDY0lzN0RkRElObmpDVXhhMEFGUStEQT09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEgwQ0hWWHROamNOLzB6OWFLUUYxMXhBejdiSWhMK2sxQlUySW50c09qc3hNa0w2SlNtUXBjSXY3UFQxSlFFSW5VaGVVc3V5NFV4SHBhSU80bUZ4dXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEyNTgwCWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negpPdlhvMjRrMDg0OWlRNkl3ZWdCZnorWmxpeEpvcXdOeXZVMUx0aVdiOGxEaHJUTzZ4QSs2K3JLdjZ6eDhXMHFEUXRxUm1qTkN1Slg4dUFFbXY2V3JBdz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_macos-arm64.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEcvTm1zNFBwOTQwTUQxbjNLeE5lLzZSOUJXejRZTFljcmN5TE90L0pNVGZ0Zi9DT2lvZzZmZ0tjY3VmVlV1UTZSQ0dlVnplUHh5K0FCcFk5aVVmSHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDY5Mzc0CWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5nego0YThxVGtFTXVYK3dHQ2x0NHpwTmsvV0thbFl4SFBVVWwzd0VHVlcwNkgrMHV2Q1JQc1RXZW5Dd01XM0JiZjJDY0lzN0RkRElObmpDVXhhMEFGUStEQT09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEgwQ0hWWHROamNOLzB6OWFLUUYxMXhBejdiSWhMK2sxQlUySW50c09qc3hNa0w2SlNtUXBjSXY3UFQxSlFFSW5VaGVVc3V5NFV4SHBhSU80bUZ4dXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEyNTgwCWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negpPdlhvMjRrMDg0OWlRNkl3ZWdCZnorWmxpeEpvcXdOeXZVMUx0aVdiOGxEaHJUTzZ4QSs2K3JLdjZ6eDhXMHFEUXRxUm1qTkN1Slg4dUFFbXY2V3JBdz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_macos-arm64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEZ0YUJVTVJOL0pkRmdZU2x6LzFKMms3ZGtJRVlrRlZVUE14ZnhXS2tFUmljRDlVcFZibTBBZWRDM2k2cGs2ZFRpTm1qYnlndHJ3bkJMdkw5RW03TndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDY5NDcwCWZpbGU6THVuYVRWIERlc2t0b3BfMjAxLjAuMC1iZXRhLjJfeDY0LXNldHVwLmV4ZQpvcmV1Nkh4U2lHdzZpTlRmT2pjS1ZVVXpueUZUUUZjYjRmYlhTQk5YU1BxNlg0SmMxbXIydWhqK05zZE0zclR0VFZMd01kWTQxNE95bUYzYVozcUlDdz09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEYwWURjTFJkMG05ak9XYXYyNC9JTlBQK2w3OWtrSzhSTy9LSjFNSjF4R0dIbExXcHRqQk0xWUpCbVkwUEwzUVBHUWwvbktBRXJMMlVRVWFkYS9qUFFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEyNzY2CWZpbGU6THVuYVRWIERlc2t0b3BfMjAxLjAuMC1iZXRhLjNfeDY0LXNldHVwLmV4ZQpvVmowd2VLSHEwWmR2c3dnYUtiMUpVYXRiVXZaUUxlb0toc0ZjUlNOSWoyQ3AyRmlDV2dnMnRUeWk1R0dLVlhRZlM3ZmFhdVk1V2NUdkNJUHpMdWFEdz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_windows-x64-setup.exe"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEZ0YUJVTVJOL0pkRmdZU2x6LzFKMms3ZGtJRVlrRlZVUE14ZnhXS2tFUmljRDlVcFZibTBBZWRDM2k2cGs2ZFRpTm1qYnlndHJ3bkJMdkw5RW03TndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDY5NDcwCWZpbGU6THVuYVRWIERlc2t0b3BfMjAxLjAuMC1iZXRhLjJfeDY0LXNldHVwLmV4ZQpvcmV1Nkh4U2lHdzZpTlRmT2pjS1ZVVXpueUZUUUZjYjRmYlhTQk5YU1BxNlg0SmMxbXIydWhqK05zZE0zclR0VFZMd01kWTQxNE95bUYzYVozcUlDdz09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocEYwWURjTFJkMG05ak9XYXYyNC9JTlBQK2w3OWtrSzhSTy9LSjFNSjF4R0dIbExXcHRqQk0xWUpCbVkwUEwzUVBHUWwvbktBRXJMMlVRVWFkYS9qUFFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEyNzY2CWZpbGU6THVuYVRWIERlc2t0b3BfMjAxLjAuMC1iZXRhLjNfeDY0LXNldHVwLmV4ZQpvVmowd2VLSHEwWmR2c3dnYUtiMUpVYXRiVXZaUUxlb0toc0ZjUlNOSWoyQ3AyRmlDV2dnMnRUeWk1R0dLVlhRZlM3ZmFhdVk1V2NUdkNJUHpMdWFEdz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_windows-x64-setup.exe"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocE1VR3RPeHNYUEYvcUFsK2tMMk9BVlJFN2VrM05SQU1Wc0ZTbUY0VXJYVjRmRURSckhhU3FIYzQ4bmVXQzR4bGhqWVdwTDA2ZUlvbnNwTHRqMnk4VndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDcwMDg0CWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negpxTUdUand5blZPZGFKNFFHUkJ6c0dYbG1uWG9FanQyM25lRVNJVTlaVHlvOG5HdDVGWnowdFFMQlFPZTFSMCtneEFMNSt2TzJjY3hxSWUvZzF6aUlEUT09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocENUK0o2c056SlE5UGVrVDhHQXRxKytnOVdiVUN4OUNKM3dINTlPSXUxbktCZW9GRVRnb1lEcUJVOW5DZFlJYmJtbDh6eVoxTEQ2VHlaYll1Z3ZwS2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEzMzUzCWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negozRVZNQWZ6RHFqSlE2Nks0cHNnNVY4eW1penpVNFo3ajJ3RENqS2FVWXU5YnFYMXVaUlpEY25wVVo3S1FoUnh4VC9Fc1RsOFZGMUVGMFJCclJROURDZz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_macos-x64.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocE1VR3RPeHNYUEYvcUFsK2tMMk9BVlJFN2VrM05SQU1Wc0ZTbUY0VXJYVjRmRURSckhhU3FIYzQ4bmVXQzR4bGhqWVdwTDA2ZUlvbnNwTHRqMnk4VndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDcwMDg0CWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negpxTUdUand5blZPZGFKNFFHUkJ6c0dYbG1uWG9FanQyM25lRVNJVTlaVHlvOG5HdDVGWnowdFFMQlFPZTFSMCtneEFMNSt2TzJjY3hxSWUvZzF6aUlEUT09Cg==",
-      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.2/LunaTV.Desktop_201.0.0-beta.2_macos-x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU3Q3RXQ2SjdocENUK0o2c056SlE5UGVrVDhHQXRxKytnOVdiVUN4OUNKM3dINTlPSXUxbktCZW9GRVRnb1lEcUJVOW5DZFlJYmJtbDh6eVoxTEQ2VHlaYll1Z3ZwS2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjEzMzUzCWZpbGU6THVuYVRWIERlc2t0b3AuYXBwLnRhci5negozRVZNQWZ6RHFqSlE2Nks0cHNnNVY4eW1penpVNFo3ajJ3RENqS2FVWXU5YnFYMXVaUlpEY25wVVo3S1FoUnh4VC9Fc1RsOFZGMUVGMFJCclJROURDZz09Cg==",
+      "url": "https://github.com/jaytantech3000/LunaTV/releases/download/desktop-v201.0.0-beta.3/LunaTV.Desktop_201.0.0-beta.3_macos-x64.app.tar.gz"
     }
   }
 }
